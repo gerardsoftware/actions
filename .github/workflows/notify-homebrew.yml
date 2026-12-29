@@ -1,0 +1,56 @@
+name: Notify Homebrew tap
+
+on:
+  workflow_call:
+    inputs:
+      dry_run:
+        description: Validate caller and dispatch payload without using credentials.
+        type: boolean
+        default: false
+    secrets:
+      RELEASE_APP_CLIENT_ID:
+        required: false
+      RELEASE_APP_PRIVATE_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    if: github.repository_owner == 'gerardsoftware'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Resolve package from caller repository
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          package="${GITHUB_REPOSITORY#gerardsoftware/}"
+          [[ "$package" =~ ^[a-z0-9][a-z0-9._-]*$ ]]
+          printf 'name=%s\n' "$package" >> "$GITHUB_OUTPUT"
+          printf 'Notify gerardsoftware/homebrew-tap for %s\n' "$package"
+      - name: Mint a token for the Homebrew tap
+        id: tap-app
+        if: '!inputs.dry_run'
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: gerardsoftware
+          repositories: homebrew-tap
+          permission-contents: write
+      - name: Notify the Homebrew tap
+        if: '!inputs.dry_run && steps.tap-app.outcome == ''success'''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.tap-app.outputs.token }}
+          PACKAGE: ${{ steps.package.outputs.name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api --method POST repos/gerardsoftware/homebrew-tap/dispatches \
+            -f event_type=homebrew-release-ready \
+            -f "client_payload[package]=$PACKAGE"

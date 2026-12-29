@@ -1,0 +1,16 @@
+name: Check shared workflows
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  notify-dry-run:
+    uses: ./.github/workflows/notify-homebrew.yml
+    with:
+      dry_run: true

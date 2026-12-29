@@ -3,8 +3,20 @@ name: Notify Homebrew tap
 on:
   workflow_call:
     inputs:
+      package:
+        description: Existing Homebrew formula or cask name
+        type: string
+        required: true
+      version:
+        description: Published stable version, without the v prefix
+        type: string
+        required: true
+      assets:
+        description: JSON object mapping recipe platforms to exact release asset filenames
+        type: string
+        required: true
       dry_run:
-        description: Validate caller and dispatch payload without using credentials.
+        description: Validate and render the dispatch payload without credentials
         type: boolean
         default: false
     secrets:
@@ -22,15 +34,26 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Resolve package from caller repository
-        id: package
+      - name: Validate release request
+        id: request
         shell: bash
+        env:
+          PACKAGE: ${{ inputs.package }}
+          VERSION: ${{ inputs.version }}
+          ASSETS: ${{ inputs.assets }}
         run: |
           set -euo pipefail
-          package="${GITHUB_REPOSITORY#gerardsoftware/}"
-          [[ "$package" =~ ^[a-z0-9][a-z0-9._-]*$ ]]
-          printf 'name=%s\n' "$package" >> "$GITHUB_OUTPUT"
-          printf 'Notify gerardsoftware/homebrew-tap for %s\n' "$package"
+          [[ "$PACKAGE" =~ ^[a-z0-9][a-z0-9._-]*$ ]]
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          jq -e '
+            type == "object" and length > 0
+            and (keys | all(. == "any" or . == "macos" or . == "macos-arm64" or . == "macos-x64" or . == "linux-arm64" or . == "linux-x64"))
+            and (all(.[]; type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._-]*$")))
+            and ([.[]] | length == (unique | length))
+          ' <<< "$ASSETS" > /dev/null
+          payload=$(jq -cn --arg package "$PACKAGE" --arg repository "$GITHUB_REPOSITORY" --arg version "$VERSION" --argjson assets "$ASSETS"             '{event_type:"homebrew-release-ready",client_payload:{schema:2,package:$package,repository:$repository,version:$version,assets:$assets}}')
+          echo "payload=$payload" >> "$GITHUB_OUTPUT"
+          echo "$payload"
       - name: Mint a token for the Homebrew tap
         id: tap-app
         if: '!inputs.dry_run'
@@ -43,14 +66,16 @@ jobs:
           repositories: homebrew-tap
           permission-contents: write
       - name: Notify the Homebrew tap
+        id: dispatch
         if: '!inputs.dry_run && steps.tap-app.outcome == ''success'''
         continue-on-error: true
         env:
           GH_TOKEN: ${{ steps.tap-app.outputs.token }}
-          PACKAGE: ${{ steps.package.outputs.name }}
+          PAYLOAD: ${{ steps.request.outputs.payload }}
         shell: bash
         run: |
           set -euo pipefail
-          gh api --method POST repos/gerardsoftware/homebrew-tap/dispatches \
-            -f event_type=homebrew-release-ready \
-            -f "client_payload[package]=$PACKAGE"
+          printf '%s' "$PAYLOAD" | gh api --method POST repos/gerardsoftware/homebrew-tap/dispatches --input -
+      - name: Report notification failure
+        if: '!inputs.dry_run && (steps.tap-app.outcome != ''success'' || steps.dispatch.outcome != ''success'')'
+        run: echo '::warning::Homebrew notification not delivered; scheduled tap reconciliation remains enabled.'

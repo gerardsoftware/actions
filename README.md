@@ -4,20 +4,27 @@ Shared GitHub Actions workflows for Gerard Software repositories.
 
 ## Notify the Homebrew tap
 
-Call this workflow **after** successfully publishing a stable GitHub release and uploading all of its assets. The caller repository name identifies the package; the tap's own allowlist, latest-release lookup, asset verification and version checks remain authoritative.
+Call this workflow **after** publishing a stable GitHub release and uploading all required assets. The project specifies the package, version, and binary filenames. The source repository is inferred from the caller; the tap verifies it matches the existing recipe and checks the actual release assets, SHA-256 digests, and version before committing directly.
 
 ```yaml
 jobs:
   notify-homebrew:
     needs: publish
+    if: needs.publish.outputs.published == 'true'
     uses: gerardsoftware/actions/.github/workflows/notify-homebrew.yml@<commit-sha>
+    with:
+      package: my-app
+      version: ${{ needs.publish.outputs.version }}
+      assets: ${{ needs.publish.outputs.homebrew_assets }}
     secrets:
       RELEASE_APP_CLIENT_ID: ${{ secrets.RELEASE_APP_CLIENT_ID }}
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
 ```
 
-Replace `<commit-sha>` with a reviewed full commit SHA. If a publish job can succeed without publishing, also gate the caller on its published output. Do not use a generic release event if it runs before assets are uploaded.
+For example, `homebrew_assets` is JSON: `{"macos-arm64":"my-app-1.2.3-arm64.dmg"}`. Supply exactly the existing recipe's platform keys: `macos-arm64`, `macos-x64`, `linux-arm64`, `linux-x64`, `macos` (universal macOS cask), or `any` (single formula binary). The consumer chooses the actual filenames; extra/missing platform mappings are rejected. Add and review the initial formula or cask in the tap first.
 
-The app installation token is restricted to `gerardsoftware/homebrew-tap` with Contents write permission. No private key is stored in this repository. If the dispatch fails, the tap's six-hour scheduled reconciliation remains the fallback. The tap continues opening version-only PRs; this workflow does not merge or publish packages.
+Replace `<commit-sha>` with a reviewed full commit SHA. If your publish job always publishes, omit the published condition. Do not call before all assets are uploaded.
 
-The check workflow calls the reusable workflow in dry-run mode on pushes and pull requests, without minting credentials or sending a dispatch.
+The app token is scoped to `gerardsoftware/homebrew-tap` with Contents write permission. Credentials stay in GitHub secrets. If the notification fails, the six-hour scheduled reconciliation uses the current recipe's naming convention. A changed naming convention requires an explicit successful notification or a reviewed recipe update.
+
+The reusable workflow supports `dry_run: true`, which validates the request and renders the payload without minting a token or dispatching.

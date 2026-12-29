@@ -13,4 +13,7 @@ jobs:
   notify-dry-run:
     uses: ./.github/workflows/notify-homebrew.yml
     with:
+      package: test-app
+      version: 1.2.3
+      assets: '{"macos-arm64":"test-app-1.2.3-arm64.tar.gz","linux-x64":"test-app-1.2.3-linux-x64.tar.gz"}'
       dry_run: true
